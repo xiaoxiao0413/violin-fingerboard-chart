@@ -36,6 +36,8 @@ const I18N = {
     chartName: "小提琴指板图",
     stringWord: "弦",
     scaleDegree: "音级",
+    fingerWord: "指",
+    openStringWord: "空弦",
     distanceFromNut: "距弦枕",
     clickToZoom: "点击放大",
     close: "关闭",
@@ -69,6 +71,8 @@ const I18N = {
     chartName: "小提琴指板圖",
     stringWord: "弦",
     scaleDegree: "音級",
+    fingerWord: "指",
+    openStringWord: "空弦",
     distanceFromNut: "距弦枕",
     clickToZoom: "點擊放大",
     close: "關閉",
@@ -102,6 +106,8 @@ const I18N = {
     chartName: "Violin Fingerboard Chart",
     stringWord: "String",
     scaleDegree: "Scale Degree",
+    fingerWord: "Finger",
+    openStringWord: "Open string",
     distanceFromNut: "from Nut",
     clickToZoom: "Click to zoom",
     close: "Close",
@@ -162,12 +168,21 @@ const STRINGS = [
   { name: "E", openLabel: "E5", pc: 4, width: 2.4 },
 ];
 
-const FINGER_LINES = [
-  { finger: "1", semitone: 2 },
-  { finger: "2", semitone: 4 },
-  { finger: "3", semitone: 5 },
-  { finger: "4", semitone: 7 },
-];
+/* Hand-frame model: in position p the finger slots start at 2p-1 semitones
+   above the nut and the four fingers span the next perfect fifth. A slot maps
+   to a finger by its offset from the frame origin, never by counting notes —
+   the key decides which semitones carry a note, not where fingers sit. */
+const FINGER_SLOT_FINGERS = [1, 1, 2, 2, 3, 4, 4];
+
+function positionRange(position, maxSemitone) {
+  const firstSlot = 2 * position - 1;
+  return { min: firstSlot, max: Math.min(firstSlot + FINGER_SLOT_FINGERS.length - 1, maxSemitone) };
+}
+
+function fingerFor(semitone, position) {
+  const offset = semitone - (2 * position - 1);
+  return offset >= 0 && offset < FINGER_SLOT_FINGERS.length ? FINGER_SLOT_FINGERS[offset] : null;
+}
 
 /* Musical instrument palette: verdigris, violin-red, lapis, amber, forest,
    amethyst, copper, patina, rosewood, malachite, gold, slate, oxide, sage, plum */
@@ -197,7 +212,7 @@ const CN_NUM = [
 
 const POSITIONS = CN_NUM.map((names, index) => {
   const p = index + 1;
-  return { id: String(p), order: p, ...names, startNote: p + 1, endNote: p + 4 };
+  return { id: String(p), order: p, ...names };
 });
 
 const DEFAULT_LANG = "en";
@@ -412,6 +427,7 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
   const xMax = scaleLength;
   const keyColor = KEY_COLORS[keyIndex % KEY_COLORS.length];
   const xs = STRINGS.map((_, index) => left + index * stringGap);
+  const range = positionFilter ? positionRange(positionFilter.order, maxSemitone) : null;
 
   const yFor = (semitone) => top + (fingerDistanceMm(semitone, scaleLength) / xMax) * boardHeight;
   const parts = [];
@@ -433,14 +449,6 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
     parts.push(`<line x1="${boardLeft + 14}" y1="${y.toFixed(2)}" x2="${boardRight - 14}" y2="${y.toFixed(2)}" stroke="#f8efe2" stroke-opacity="${strong ? 0.34 : 0.15}" stroke-width="${strong ? 2 : 1}"/>`);
   }
 
-  for (const line of FINGER_LINES) {
-    if (line.semitone > maxSemitone) continue;
-    const y = yFor(line.semitone);
-    parts.push(`<line x1="${boardLeft + 14}" y1="${y.toFixed(2)}" x2="${boardRight - 14}" y2="${y.toFixed(2)}" stroke="#f4bd27" stroke-opacity="0.92" stroke-width="2.5" stroke-dasharray="7 6"/>`);
-    parts.push(`<rect x="${boardRight + 8}" y="${(y - 12).toFixed(2)}" width="42" height="24" rx="12" fill="#f4bd27" stroke="#9b6b20" stroke-width="1"/>`);
-    parts.push(`<text x="${boardRight + 29}" y="${(y + 4).toFixed(2)}" text-anchor="middle" font-size="12" font-weight="900" fill="#36240f">${line.finger}</text>`);
-  }
-
   for (let i = 0; i < STRINGS.length; i += 1) {
     const string = STRINGS[i];
     const x = xs[i];
@@ -450,21 +458,37 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
     parts.push(`<text x="${x}" y="${top - 34}" text-anchor="middle" font-size="12" font-weight="800" fill="#7a6b5e">${string.openLabel}</text>`);
     parts.push(`<line x1="${x}" y1="${top}" x2="${x}" y2="${bridgeY}" stroke="#e8d8bf" stroke-width="${string.width}" stroke-linecap="round"/>`);
 
-    markers.forEach((marker, markerIndex) => {
+    markers.forEach((marker) => {
       const y = yFor(marker.semitone);
       const isTonic = marker.degree === 1;
       const markerStyle = markerStyleForSemitone(marker.semitone, marker.label);
       const fill = isTonic ? "#14191f" : keyColor;
       const textColor = isTonic ? "#ffffff" : "#fffdf6";
-      const noteOrder = markerIndex + 1;
-      const inPosition = positionFilter ? noteOrder >= positionFilter.startNote && noteOrder <= positionFilter.endNote : null;
+      /* Position check is purely physical: an open string is playable in any
+         position, and a stopped note qualifies when its distance from the nut
+         (in semitones) falls inside the hand frame. The key only decides
+         whether that semitone carries a note at all. */
+      const inPosition = positionFilter
+        ? (marker.isOpen || (marker.semitone >= range.min && marker.semitone <= range.max))
+        : null;
+      const finger = positionFilter && inPosition && !marker.isOpen
+        ? fingerFor(marker.semitone, positionFilter.order)
+        : null;
       const dotClass = inPosition === null ? "note-dot" : inPosition ? "note-dot note-in-position" : "note-dot note-dim";
+      const titleText = `${string.name} ${t("stringWord")} · ${marker.label}, ${t("scaleDegree")} ${marker.degree}, n=${marker.semitone}, ${marker.distanceMm.toFixed(1)} mm ${t("distanceFromNut")}`
+        + (finger ? `, ${t("fingerWord")} ${finger}` : "")
+        + (marker.isOpen ? `, ${t("openStringWord")}` : "");
 
       parts.push(`<g class="${dotClass}">`);
-      parts.push(`<title>${escapeXml(`${string.name} ${t("stringWord")} · ${marker.label}, ${t("scaleDegree")} ${marker.degree}, n=${marker.semitone}, ${marker.distanceMm.toFixed(1)} mm ${t("distanceFromNut")}`)}</title>`);
-      if (inPosition) parts.push(`<circle cx="${x}" cy="${y.toFixed(2)}" r="${(markerStyle.radius + 3.4).toFixed(2)}" fill="none" stroke="#ffce45" stroke-width="2.6"/>`);
+      parts.push(`<title>${escapeXml(titleText)}</title>`);
+      if (inPosition && !marker.isOpen) parts.push(`<circle cx="${x}" cy="${y.toFixed(2)}" r="${(markerStyle.radius + 3.4).toFixed(2)}" fill="none" stroke="#ffce45" stroke-width="2.6"/>`);
       parts.push(`<circle cx="${x}" cy="${y.toFixed(2)}" r="${markerStyle.radius}" fill="${fill}" stroke="#fff7ec" stroke-width="1.8"/>`);
       parts.push(`<text x="${x}" y="${(y + markerStyle.textOffset).toFixed(2)}" text-anchor="middle" font-size="${markerStyle.fontSize.toFixed(1)}" font-weight="900" fill="${textColor}">${escapeXml(marker.label)}</text>`);
+      if (finger) {
+        const badgeX = x + markerStyle.radius + 4;
+        parts.push(`<rect x="${badgeX.toFixed(2)}" y="${(y - 7).toFixed(2)}" width="22" height="14" rx="7" fill="#f4bd27" stroke="#9b6b20" stroke-width="0.9"/>`);
+        parts.push(`<text x="${(badgeX + 11).toFixed(2)}" y="${(y + 3.5).toFixed(2)}" text-anchor="middle" font-size="9.5" font-weight="900" fill="#36240f">${finger}</text>`);
+      }
       parts.push("</g>");
     });
   }
