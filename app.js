@@ -591,8 +591,18 @@ function render() {
   saveState();
 }
 
+const MODE_DEFAULTS = { major: "c", minor: "a" };
+
 function handleModeChange() {
-  fillTonicOptions(getModeId(), tonicSelect.value);
+  const nextModeId = getModeId();
+  const prevModeId = nextModeId === "major" ? "minor" : "major";
+  /* 落在上一调式的默认主音（C 大调 / a 小调）时，跟随切到新调式的默认主音——
+     两者是同调号的同名关系大小调（C 大调 ↔ a 小调）。其余主音尽量保留字母
+     （E♭ 大调 → e♭ 小调）；新调式没有该字母时由 fillTonicOptions 回落。 */
+  const preferred = tonicSelect.value === MODE_DEFAULTS[prevModeId]
+    ? MODE_DEFAULTS[nextModeId]
+    : tonicSelect.value;
+  fillTonicOptions(nextModeId, preferred);
   render();
 }
 
