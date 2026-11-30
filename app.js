@@ -18,7 +18,7 @@ const I18N = {
     languageLabel: "语言",
     modeLabel: "调式",
     majorMode: "大调",
-    minorMode: "小调",
+    minorMode: "自然小调",
     tonicLabel: "主音",
     positionLabel: "把位",
     chartsEyebrow: "结果",
@@ -37,6 +37,8 @@ const I18N = {
     scaleDegree: "音级",
     fingerWord: "指",
     openStringWord: "空弦",
+    lowFirstFinger: "（低半音）",
+    highFirstFinger: "（高半音）",
     distanceFromNut: "距弦枕",
     clickToZoom: "点击放大",
     close: "关闭",
@@ -52,7 +54,7 @@ const I18N = {
     languageLabel: "語言",
     modeLabel: "調式",
     majorMode: "大調",
-    minorMode: "小調",
+    minorMode: "自然小調",
     tonicLabel: "主音",
     positionLabel: "把位",
     chartsEyebrow: "結果",
@@ -71,6 +73,8 @@ const I18N = {
     scaleDegree: "音級",
     fingerWord: "指",
     openStringWord: "空弦",
+    lowFirstFinger: "（低半音）",
+    highFirstFinger: "（高半音）",
     distanceFromNut: "距弦枕",
     clickToZoom: "點擊放大",
     close: "關閉",
@@ -86,7 +90,7 @@ const I18N = {
     languageLabel: "Language",
     modeLabel: "Mode",
     majorMode: "Major",
-    minorMode: "Minor",
+    minorMode: "Natural minor",
     tonicLabel: "Tonic",
     positionLabel: "Position",
     chartsEyebrow: "Results",
@@ -105,6 +109,8 @@ const I18N = {
     scaleDegree: "Scale Degree",
     fingerWord: "Finger",
     openStringWord: "Open string",
+    lowFirstFinger: " (low)",
+    highFirstFinger: " (high)",
     distanceFromNut: "from Nut",
     clickToZoom: "Click to zoom",
     close: "Close",
@@ -169,42 +175,72 @@ const STRINGS = [
    string, given here in semitones above the open string. Positions 1-7 use
    2/4/5/7/9/10/12 — on the G string that is A B C D E F G of C major, the
    classic position table — and every seven positions repeat an octave higher.
-   The key only decides which of the two semitones around that spot carries a
-   note (a low 1st finger in 1st/2nd position, a high 1st finger above that),
-   never how far up the neck the hand sits. Counting semitones straight off the
-   position number drifts one semitone too high from the 6th position on (it
-   would start the G string on F♯ and dim the F that is really under the hand). */
+   Counting semitones straight off the position number drifts one semitone too
+   high from the 6th position on (it would start the G string on F♯ and hide
+   the F that is really under the hand), so the table stays explicit. */
 const POSITION_ANCHORS = [2, 4, 5, 7, 9, 10, 12];
 
-function positionWindow(position) {
+function positionAnchor(position) {
   const octave = Math.floor((position - 1) / POSITION_ANCHORS.length) * 12;
-  const anchor = POSITION_ANCHORS[(position - 1) % POSITION_ANCHORS.length] + octave;
-  /* 1st and 2nd position accept the low 1st finger (half position, low 2nd
-     position); from the 3rd position up the spot itself or the semitone above. */
-  return position <= 2 ? [anchor - 1, anchor] : [anchor, anchor + 1];
+  return POSITION_ANCHORS[(position - 1) % POSITION_ANCHORS.length] + octave;
 }
 
-function handFrameForString(string, scaleMap, position, maxSemitone) {
-  const inKey = (semitone) => semitone >= 0
+/* Each spot also carries a letter: on the G string the 1st-position spot is the
+   A spot, the 2nd-position spot B, the 3rd C — the open string's own major
+   scale. The 1st finger follows that letter rather than the bare semitone, and
+   the key signature moves it a semitone either way (D major turns the G-string
+   C spot into C♯, C major turns the E-string G♯ spot of 2nd position into G).
+   That is the whole low/high 1st finger story. Offering only the spot and the
+   semitone above it drops real notes: C major in 5th position starts on C under
+   a low 1st finger, and a chart that skips it begins on D and pushes every
+   later note of that string up one step. */
+function positionLetter(string, position) {
+  const degree = (position - 1) % POSITION_ANCHORS.length;
+  return LETTERS[(LETTERS.indexOf(string.name) + 1 + degree) % LETTERS.length];
+}
+
+function handFrameForString(string, scale, scaleMap, position, maxSemitone) {
+  /* The open string can belong to the key without ever being a 1st-finger note,
+     so a frame always starts on a stopped semitone. */
+  const inKey = (semitone) => semitone >= 1
     && semitone <= maxSemitone
     && scaleMap.has(mod12(string.pc + semitone));
-  const frames = new Map();
-  const window = positionWindow(position);
-  let anchor = null;
-  for (const candidate of window) {
-    if (inKey(candidate)) { anchor = candidate; break; }
+  const fingers = new Map();
+  const anchor = positionAnchor(position);
+  const spotPc = mod12(string.pc + anchor);
+  const letterNote = scale.find((note) => note.letter === positionLetter(string, position));
+  let start = null;
+  if (letterNote) {
+    /* Same letter as the spot, adjusted by the key's own accidental — but never
+       more than a semitone, or the hand would leave the position. */
+    const shifted = anchor + signedPitchDelta(letterNote.pc, spotPc);
+    if (Math.abs(shifted - anchor) <= 1 && inKey(shifted)) start = shifted;
   }
-  if (anchor === null) return frames;
-  /* Fingers 1-4 take the next four notes of the key, so a frame can never show
-     a badge that disagrees with the highlight. */
-  let semitone = anchor;
+  if (start === null) {
+    /* A spelling that sits two semitones away (C♭ major's F♭ under the E-string
+       F spot): keep the hand on the spot and take the key note found there. */
+    for (const candidate of [anchor, anchor - 1, anchor + 1]) {
+      if (inKey(candidate)) { start = candidate; break; }
+    }
+  }
+  if (start === null) return { fingers, shift: 0 };
+  /* Fingers 1-4 take the next four notes of the key, so a badge can never
+     disagree with the highlight. */
+  let semitone = start;
   for (let finger = 1; finger <= 4; finger += 1) {
     while (semitone <= maxSemitone && !inKey(semitone)) semitone += 1;
     if (semitone > maxSemitone) break;
-    frames.set(semitone, finger);
+    fingers.set(semitone, finger);
     semitone += 1;
   }
-  return frames;
+  return { fingers, shift: start - anchor };
+}
+
+/* 一指比把位本位低半音（低一指）或高半音（高一指），写在提示里 */
+function firstFingerShiftWord(shift) {
+  if (shift < 0) return t("lowFirstFinger");
+  if (shift > 0) return t("highFirstFinger");
+  return "";
 }
 
 /* Musical instrument palette: verdigris, violin-red, lapis, amber, forest,
@@ -325,7 +361,7 @@ function buildScale(key, mode) {
     const letter = nextLetter(key.letter, index);
     const pc = mod12(key.pc + interval);
     const accidental = signedPitchDelta(pc, LETTER_PC[letter]);
-    return { degree: index + 1, interval, pc, label: `${letter}${accidentalText(accidental)}` };
+    return { degree: index + 1, interval, pc, letter, label: `${letter}${accidentalText(accidental)}` };
   });
 }
 
@@ -475,7 +511,7 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
     const x = xs[i];
     const markers = noteMarkersForString(string, scaleMap, maxSemitone, scaleLength);
     const frame = positionFilter
-      ? handFrameForString(string, scaleMap, positionFilter.order, maxSemitone)
+      ? handFrameForString(string, scale, scaleMap, positionFilter.order, maxSemitone)
       : null;
 
     parts.push(`<text x="${x}" y="${top - 52}" text-anchor="middle" font-size="22" font-weight="900" fill="#16202a">${string.name}</text>`);
@@ -493,12 +529,12 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
          and the finger number come from the same table built per string, so
          the badge can never disagree with the highlight. */
       const inPosition = positionFilter
-        ? (marker.isOpen || frame.has(marker.semitone))
+        ? (marker.isOpen || frame.fingers.has(marker.semitone))
         : null;
-      const finger = inPosition && !marker.isOpen ? frame.get(marker.semitone) : null;
+      const finger = inPosition && !marker.isOpen ? frame.fingers.get(marker.semitone) : null;
       const dotClass = inPosition === null ? "note-dot" : inPosition ? "note-dot note-in-position" : "note-dot note-dim";
       const titleText = `${string.name} ${t("stringWord")} · ${marker.label}, ${t("scaleDegree")} ${marker.degree}, n=${marker.semitone}, ${marker.distanceMm.toFixed(1)} mm ${t("distanceFromNut")}`
-        + (finger ? `, ${t("fingerWord")} ${finger}` : "")
+        + (finger ? `, ${t("fingerWord")} ${finger}${finger === 1 ? firstFingerShiftWord(frame.shift) : ""}` : "")
         + (marker.isOpen ? `, ${t("openStringWord")}` : "");
 
       parts.push(`<g class="${dotClass}">`);
