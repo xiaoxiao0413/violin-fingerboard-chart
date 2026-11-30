@@ -21,7 +21,6 @@ const I18N = {
     minorMode: "小调",
     tonicLabel: "主音",
     positionLabel: "把位",
-    resetButton: "重置筛选",
     chartsEyebrow: "结果",
     allKeys: "全部调",
     allPositions: "全部把位",
@@ -56,7 +55,6 @@ const I18N = {
     minorMode: "小調",
     tonicLabel: "主音",
     positionLabel: "把位",
-    resetButton: "重置篩選",
     chartsEyebrow: "結果",
     allKeys: "全部調",
     allPositions: "全部把位",
@@ -91,7 +89,6 @@ const I18N = {
     minorMode: "Minor",
     tonicLabel: "Tonic",
     positionLabel: "Position",
-    resetButton: "Reset filters",
     chartsEyebrow: "Results",
     allKeys: "All Keys",
     allPositions: "All Positions",
@@ -222,7 +219,6 @@ const tonicSelect = document.querySelector("#tonic");
 const positionSelect = document.querySelector("#position");
 const resultTitle = document.querySelector("#result-title");
 const results = document.querySelector("#results");
-const resetButton = document.querySelector("#reset");
 const lightbox = document.createElement("dialog");
 
 function getLang() {
@@ -616,14 +612,6 @@ positionSelect.addEventListener("input", render);
 positionSelect.addEventListener("change", render);
 filters.addEventListener("submit", (event) => {
   event.preventDefault();
-  render();
-});
-
-resetButton.addEventListener("click", () => {
-  filters.elements.mode.value = "major";
-  updateStaticText();
-  fillTonicOptions("major", "c");
-  fillPositionOptions("1");
   render();
 });
 

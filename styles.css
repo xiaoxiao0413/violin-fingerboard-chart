@@ -404,31 +404,6 @@ input[type="number"]:focus {
   border-color: var(--teal);
 }
 
-/* Reset Button – Burgundy, musical feel */
-.reset-button {
-  min-height: 44px;
-  color: #ffffff;
-  border: 0;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #6b1a24, var(--accent));
-  box-shadow: 0 8px 18px rgba(140, 37, 50, 0.28);
-  cursor: pointer;
-  font-family: var(--font-sans);
-  font-weight: 700;
-  font-size: 14px;
-  letter-spacing: 0.02em;
-  transition: box-shadow 0.2s ease, background 0.2s ease, transform 0.2s ease;
-}
-
-.reset-button:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 12px 24px rgba(140, 37, 50, 0.36);
-}
-
-.reset-button:active {
-  transform: translateY(0);
-}
-
 /* ─── Result Panel ───────────────────────────────────────────── */
 .result-panel {
   display: flex;
@@ -1112,7 +1087,6 @@ h3 {
   text-decoration: underline;
 }
 
-.static-card a.reset-button,
 .static-card a.static-home-link {
   color: #ffffff;
   text-decoration: none;
