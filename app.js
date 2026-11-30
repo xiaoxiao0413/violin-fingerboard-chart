@@ -165,20 +165,46 @@ const STRINGS = [
   { name: "E", openLabel: "E5", pc: 4, width: 2.4 },
 ];
 
-/* Hand-frame model: in position p the finger slots start at 2p-1 semitones
-   above the nut and the four fingers span the next perfect fifth. A slot maps
-   to a finger by its offset from the frame origin, never by counting notes —
-   the key decides which semitones carry a note, not where fingers sit. */
-const FINGER_SLOT_FINGERS = [1, 1, 2, 2, 3, 4, 4];
+/* Position model: the 1st finger of a position sits at a fixed spot on the
+   string, given here in semitones above the open string. Positions 1-7 use
+   2/4/5/7/9/10/12 — on the G string that is A B C D E F G of C major, the
+   classic position table — and every seven positions repeat an octave higher.
+   The key only decides which of the two semitones around that spot carries a
+   note (a low 1st finger in 1st/2nd position, a high 1st finger above that),
+   never how far up the neck the hand sits. Counting semitones straight off the
+   position number drifts one semitone too high from the 6th position on (it
+   would start the G string on F♯ and dim the F that is really under the hand). */
+const POSITION_ANCHORS = [2, 4, 5, 7, 9, 10, 12];
 
-function positionRange(position, maxSemitone) {
-  const firstSlot = 2 * position - 1;
-  return { min: firstSlot, max: Math.min(firstSlot + FINGER_SLOT_FINGERS.length - 1, maxSemitone) };
+function positionWindow(position) {
+  const octave = Math.floor((position - 1) / POSITION_ANCHORS.length) * 12;
+  const anchor = POSITION_ANCHORS[(position - 1) % POSITION_ANCHORS.length] + octave;
+  /* 1st and 2nd position accept the low 1st finger (half position, low 2nd
+     position); from the 3rd position up the spot itself or the semitone above. */
+  return position <= 2 ? [anchor - 1, anchor] : [anchor, anchor + 1];
 }
 
-function fingerFor(semitone, position) {
-  const offset = semitone - (2 * position - 1);
-  return offset >= 0 && offset < FINGER_SLOT_FINGERS.length ? FINGER_SLOT_FINGERS[offset] : null;
+function handFrameForString(string, scaleMap, position, maxSemitone) {
+  const inKey = (semitone) => semitone >= 0
+    && semitone <= maxSemitone
+    && scaleMap.has(mod12(string.pc + semitone));
+  const frames = new Map();
+  const window = positionWindow(position);
+  let anchor = null;
+  for (const candidate of window) {
+    if (inKey(candidate)) { anchor = candidate; break; }
+  }
+  if (anchor === null) return frames;
+  /* Fingers 1-4 take the next four notes of the key, so a frame can never show
+     a badge that disagrees with the highlight. */
+  let semitone = anchor;
+  for (let finger = 1; finger <= 4; finger += 1) {
+    while (semitone <= maxSemitone && !inKey(semitone)) semitone += 1;
+    if (semitone > maxSemitone) break;
+    frames.set(semitone, finger);
+    semitone += 1;
+  }
+  return frames;
 }
 
 /* Musical instrument palette: verdigris, violin-red, lapis, amber, forest,
@@ -423,7 +449,6 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
   const xMax = scaleLength;
   const keyColor = KEY_COLORS[keyIndex % KEY_COLORS.length];
   const xs = STRINGS.map((_, index) => left + index * stringGap);
-  const range = positionFilter ? positionRange(positionFilter.order, maxSemitone) : null;
 
   const yFor = (semitone) => top + (fingerDistanceMm(semitone, scaleLength) / xMax) * boardHeight;
   const parts = [];
@@ -449,6 +474,9 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
     const string = STRINGS[i];
     const x = xs[i];
     const markers = noteMarkersForString(string, scaleMap, maxSemitone, scaleLength);
+    const frame = positionFilter
+      ? handFrameForString(string, scaleMap, positionFilter.order, maxSemitone)
+      : null;
 
     parts.push(`<text x="${x}" y="${top - 52}" text-anchor="middle" font-size="22" font-weight="900" fill="#16202a">${string.name}</text>`);
     parts.push(`<text x="${x}" y="${top - 34}" text-anchor="middle" font-size="12" font-weight="800" fill="#7a6b5e">${string.openLabel}</text>`);
@@ -460,16 +488,14 @@ function makeFingerboardSvg(key, keyIndex, mode, maxSemitone, scaleLength) {
       const markerStyle = markerStyleForSemitone(marker.semitone, marker.label);
       const fill = isTonic ? "#14191f" : keyColor;
       const textColor = isTonic ? "#ffffff" : "#fffdf6";
-      /* Position check is purely physical: an open string is playable in any
-         position, and a stopped note qualifies when its distance from the nut
-         (in semitones) falls inside the hand frame. The key only decides
-         whether that semitone carries a note at all. */
+      /* An open string is playable in any position; a stopped note qualifies
+         when it is one of the four scale notes under the hand. Both the frame
+         and the finger number come from the same table built per string, so
+         the badge can never disagree with the highlight. */
       const inPosition = positionFilter
-        ? (marker.isOpen || (marker.semitone >= range.min && marker.semitone <= range.max))
+        ? (marker.isOpen || frame.has(marker.semitone))
         : null;
-      const finger = positionFilter && inPosition && !marker.isOpen
-        ? fingerFor(marker.semitone, positionFilter.order)
-        : null;
+      const finger = inPosition && !marker.isOpen ? frame.get(marker.semitone) : null;
       const dotClass = inPosition === null ? "note-dot" : inPosition ? "note-dot note-in-position" : "note-dot note-dim";
       const titleText = `${string.name} ${t("stringWord")} · ${marker.label}, ${t("scaleDegree")} ${marker.degree}, n=${marker.semitone}, ${marker.distanceMm.toFixed(1)} mm ${t("distanceFromNut")}`
         + (finger ? `, ${t("fingerWord")} ${finger}` : "")
@@ -545,7 +571,9 @@ lightbox.addEventListener("click", (event) => {
 document.querySelector(".fifths-svg").addEventListener("click", (event) => {
   const text = event.target.closest("text[data-key]");
   if (!text) return;
-  const key = text.dataset.key;
+  /* 等音名（F♯ 的 (G♭) 等）是独立字母，点它就选那个调，而不是扇形的主名 */
+  const alias = event.target.closest("[data-alias]");
+  const key = alias ? alias.dataset.alias : text.dataset.key;
   const isMajor = text.closest(".fifths-major") !== null;
   const neededMode = isMajor ? "major" : "minor";
   const modeInputs = filters.querySelectorAll('input[name="mode"]');
@@ -580,8 +608,10 @@ function render() {
   document.querySelectorAll(".fifths-svg text[data-key]").forEach((el) => el.removeAttribute("data-selected"));
   if (tonicSelect.value !== "all") {
     const circleGroup = modeId === "major" ? ".fifths-major" : ".fifths-minor";
-    const selectedEl = document.querySelector(`${circleGroup} text[data-key="${tonicSelect.value}"]`);
-    if (selectedEl) selectedEl.setAttribute("data-selected", "true");
+    /* 等音调共用一个扇形：选中 F♯ 或 G♭ 都要点亮同一个位置 */
+    const selectedEl = document.querySelector(`${circleGroup} text[data-key="${tonicSelect.value}"]`)
+      || document.querySelector(`${circleGroup} [data-alias="${tonicSelect.value}"]`);
+    if (selectedEl) selectedEl.closest("text[data-key]").setAttribute("data-selected", "true");
   }
 
   saveState();
