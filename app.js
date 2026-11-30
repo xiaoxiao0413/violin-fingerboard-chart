@@ -188,12 +188,11 @@ function positionAnchor(position) {
 /* Each spot also carries a letter: on the G string the 1st-position spot is the
    A spot, the 2nd-position spot B, the 3rd C — the open string's own major
    scale. The 1st finger follows that letter rather than the bare semitone, and
-   the key signature moves it a semitone either way (D major turns the G-string
-   C spot into C♯, C major turns the E-string G♯ spot of 2nd position into G).
-   That is the whole low/high 1st finger story. Offering only the spot and the
-   semitone above it drops real notes: C major in 5th position starts on C under
-   a low 1st finger, and a chart that skips it begins on D and pushes every
-   later note of that string up one step. */
+   the key signature can move it by two semitones (D♭ major turns the E-string
+   G♯ spot of 2nd position into G♭, C♭ major's F♭ sits right on the open E).
+   That is the whole low/high 1st finger story. Clamping the shift to one
+   semitone drops real notes: a chart that skips the intended 1st finger begins
+   one scale step too high and pushes every later note of that string up too. */
 function positionLetter(string, position) {
   const degree = (position - 1) % POSITION_ANCHORS.length;
   return LETTERS[(LETTERS.indexOf(string.name) + 1 + degree) % LETTERS.length];
@@ -211,15 +210,19 @@ function handFrameForString(string, scale, scaleMap, position, maxSemitone) {
   const letterNote = scale.find((note) => note.letter === positionLetter(string, position));
   let start = null;
   if (letterNote) {
-    /* Same letter as the spot, adjusted by the key's own accidental — but never
-       more than a semitone, or the hand would leave the position. */
+    /* The 1st finger takes the key's note of the spot's letter, however far the
+       signature moves it: D♭ major's E-string 2nd-position G spot is G♭, two
+       semitones below that G♯ spot. Clamping to one semitone skipped the real
+       note and started the frame on A♭ instead. inKey also rejects semitone 0,
+       so a note that coincides with the open string is never a 1st finger. */
     const shifted = anchor + signedPitchDelta(letterNote.pc, spotPc);
-    if (Math.abs(shifted - anchor) <= 1 && inKey(shifted)) start = shifted;
+    if (inKey(shifted)) start = shifted;
   }
   if (start === null) {
-    /* A spelling that sits two semitones away (C♭ major's F♭ under the E-string
-       F spot): keep the hand on the spot and take the key note found there. */
-    for (const candidate of [anchor, anchor - 1, anchor + 1]) {
+    /* C♭ major's F♭ on the E string is the open string itself, so this position
+       has no stopped note for that letter. Keep the hand here and start on the
+       spot (or its nearest key neighbour), never dropping to half position. */
+    for (const candidate of [anchor, anchor + 1, anchor - 1]) {
       if (inKey(candidate)) { start = candidate; break; }
     }
   }
@@ -236,7 +239,7 @@ function handFrameForString(string, scale, scaleMap, position, maxSemitone) {
   return { fingers, shift: start - anchor };
 }
 
-/* 一指比把位本位低半音（低一指）或高半音（高一指），写在提示里 */
+/* 一指比把位本位偏低（低一指）或偏高（高一指）时，在提示里标注 */
 function firstFingerShiftWord(shift) {
   if (shift < 0) return t("lowFirstFinger");
   if (shift > 0) return t("highFirstFinger");
